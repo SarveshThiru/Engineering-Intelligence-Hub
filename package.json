@@ -1,14 +1,16 @@
 {
   "name": "engineering-intelligence-hub",
   "version": "1.0.0",
-  "description": "A developer-focused RAG system that ingests technical documentation, architecture diagrams, code repositories, and incident reports. Provides contextual answers, accelerates developer onboarding, and reduces troubleshooting time across engineering teams.",
+  "description": "A developer-focused RAG system that ingests technical documentation, architecture diagrams, code repositories, and incident reports to provide contextual answers, accelerate developer onboarding, and reduce troubleshooting time across engineering teams.",
+  "type": "module",
   "main": "src/api/index.js",
   "scripts": {
     "start": "node src/api/index.js",
     "dev": "nodemon src/api/index.js",
     "ingest": "node src/worker/ingestion.js",
     "migrate": "node src/db/migrate.js",
-    "test": "jest",
+    "test": "node --test tests/**/*.test.js",
+    "lint": "eslint src/",
     "build": "node scripts/build.js"
   },
   "keywords": [
@@ -24,23 +26,16 @@
   "author": "Engineering Intelligence Team",
   "license": "MIT",
   "dependencies": {
-    "@langchain/openai": "^0.5.0",
-    "@langchain/core": "^0.3.0",
-    "@langchain/textsplitters": "^0.1.0",
-    "@nvidia/ai-embeddings": "^0.1.0",
-    "asyncpg": "^0.29.0",
+    "openai": "^4.0.0",
     "dotenv": "^16.0.0",
     "express": "^4.18.2",
     "neo4j-driver": "^5.24.0",
     "pg": "^8.11.0",
     "pgvector": "^0.2.0",
-    "sharp": "^0.32.0",
-    "yamljs": "^0.3.0",
     "chokidar": "^3.5.0",
     "axios": "^1.6.0"
   },
   "devDependencies": {
-    "jest": "^29.0.0",
     "nodemon": "^3.0.0",
     "eslint": "^8.0.0"
   },

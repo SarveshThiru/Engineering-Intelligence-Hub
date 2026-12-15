@@ -6,21 +6,21 @@
  * - Semantic chunking for prose
  * - Header-based chunking for structured docs
  * - Chunk size tuned for LLM context window
+ * 
+ * Self-contained implementation (no external dependencies).
  */
-
-import { RecursiveCharacterTextSplitter } from '@langchain/textsplitters';
 
 // Default chunk sizes in tokens (approximate chars per token = 4)
 export const CHUNK_SIZES = {
-  DEFAULT: 800,      // General prose
-  STRUCTURED: 600,   // Markdown sections
-  CODE: 100,         // Code snippets
-  INCEDENT: 500,     // Incident reports
-  ARCHITECTURE: 1200 // Architecture diagrams/descriptions
+  DEFAULT: 3200,      // General prose (~800 tokens)
+  STRUCTURED: 2400,   // Markdown sections (~600 tokens)
+  CODE: 400,          // Code snippets (~100 tokens)
+  INCIDENT: 2000,     // Incident reports (~500 tokens)
+  ARCHITECTURE: 4800  // Architecture diagrams/descriptions (~1200 tokens)
 };
 
-// Overlap for context preservation
-export const CHUNK_OVERLAP = 100;
+// Overlap for context preservation (in characters, ~100 tokens)
+export const CHUNK_OVERLAP = 400;
 
 // Document type handlers
 const DOC_TYPE_HANDLERS = {
@@ -49,6 +49,63 @@ export function chunkDocument(text, options = {}) {
   const handler = DOC_TYPE_HANDLERS[docType] || DOC_TYPE_HANDLERS.default;
   return handler(text, { chunkSize, chunkOverlap, preserveHeaders });
 }
+
+/**
+ * Recursive character-based text splitter
+ * Self-contained implementation
+ */
+function RecursiveCharacterTextSplitter(options = {}) {
+  this.chunkSize = options.chunkSize || 1000;
+  this.chunkOverlap = options.chunkOverlap || 200;
+  this.separators = options.separators || ['\n\n', '\n', '. ', '! ', '? ', ' ', ''];
+}
+
+RecursiveCharacterTextSplitter.prototype.splitText = function(text) {
+  const chunks = [];
+  let current = '';
+  
+  const separators = this.separators;
+  
+  for (let i = 0; i < text.length; i++) {
+    current += text[i];
+    
+    if (current.length >= this.chunkSize) {
+      // Find best split point from separators
+      let splitPoint = -1;
+      let usedSeparator = '';
+      
+      for (const sep of separators) {
+        const idx = current.lastIndexOf(sep);
+        if (idx >= 0 && idx < current.length * 0.8) {  // Prefer earlier splits
+          splitPoint = idx;
+          usedSeparator = sep;
+          break;
+        }
+      }
+      
+      if (splitPoint >= 0) {
+        const chunk = current.substring(0, splitPoint);
+        chunks.push(chunk.trim());
+        // Overlap: start next chunk with last N chars
+        current = current.substring(Math.max(0, splitPoint - this.chunkOverlap)) + 
+                  (splitPoint + usedSeparator.length < current.length 
+                   ? current.substring(splitPoint + usedSeparator.length) 
+                   : '');
+      } else {
+        // No good split point, force break
+        chunks.push(current.substring(0, this.chunkSize));
+        current = current.substring(this.chunkSize - this.chunkOverlap);
+      }
+    }
+  }
+  
+  // Don't forget remaining text
+  if (current.trim()) {
+    chunks.push(current.trim());
+  }
+  
+  return chunks;
+};
 
 /**
  * Default chunking: recursive character-based
@@ -169,11 +226,11 @@ export function chunkCode(text, { chunkSize }) {
 export function chunkIncident(text, { chunkSize, chunkOverlap }) {
   // Split by incident sections: Timeline, Impact, Root Cause, etc.
   const sections = [
-    { pattern: /^##?\s*Timeline/i, name: 'timeline' },
-    { pattern: /^##?\s*Impact/i, name: 'impact' },
-    { pattern: /^##?\s*Root Cause/i, name: 'root_cause' },
-    { pattern: /^##?\s*Resolution/i, name: 'resolution' },
-    { pattern: /^##?\s*Lessons Learned/i, name: 'lessons' }
+    { pattern: /^##\s*Timeline/i, name: 'timeline' },
+    { pattern: /^##\s*Impact/i, name: 'impact' },
+    { pattern: /^##\s*Root Cause/i, name: 'root_cause' },
+    { pattern: /^##\s*Resolution/i, name: 'resolution' },
+    { pattern: /^##\s*Lessons Learned/i, name: 'lessons' }
   ];
 
   const chunks = [];
@@ -212,24 +269,6 @@ export function chunkIncident(text, { chunkSize, chunkOverlap }) {
   }
 
   return chunks;
-}
-
-/**
- * Architecture diagrams/text: conceptual chunking
- */
-export function chunkArchitecture(text, { chunkSize, chunkOverlap }) {
-  // Extract components, relationships, decisions
-  const concepts = extractArchitectureConcepts(text);
-  
-  return concepts.map((concept, idx) => ({
-    content: concept.text,
-    metadata: {
-      chunk_index: idx,
-      chunking_strategy: 'architecture_concept',
-      concept_type: concept.type,
-      chunk_size: concept.text.length
-    }
-  }));
 }
 
 /**
@@ -273,6 +312,24 @@ export function splitByHeaders(text) {
 }
 
 /**
+ * Architecture diagrams/text: conceptual chunking
+ */
+export function chunkArchitecture(text, { chunkSize, chunkOverlap }) {
+  // Extract components, relationships, decisions
+  const concepts = extractArchitectureConcepts(text);
+  
+  return concepts.map((concept, idx) => ({
+    content: concept.text,
+    metadata: {
+      chunk_index: idx,
+      chunking_strategy: 'architecture_concept',
+      concept_type: concept.type,
+      chunk_size: concept.text.length
+    }
+  }));
+}
+
+/**
  * Extract architectural concepts from text
  */
 export function extractArchitectureConcepts(text) {
@@ -307,6 +364,13 @@ export function extractArchitectureConcepts(text) {
   }
 
   return concepts;
+}
+
+/**
+ * Structured text chunking
+ */
+export function chunkStructured(text, { chunkSize, chunkOverlap }) {
+  return chunkDefault(text, { chunkSize, chunkOverlap });
 }
 
 /**

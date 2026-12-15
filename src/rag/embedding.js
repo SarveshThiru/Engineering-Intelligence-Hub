@@ -9,13 +9,14 @@
  * - Cache for performance
  * 
  * Supports:
- * - NVIDIA AI Foundation embeddings (NVIDIA_API_KEY)
+ * - NVIDIA AI Foundation embeddings (NVIDIA_API_KEY) - direct HTTP API
  * - OpenAI embeddings (OPENAI_API_KEY)
  */
 
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import axios from 'axios';
 
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || 'text-embedding-3-small';
 const BATCH_SIZE = parseInt(process.env.EMBEDDING_BATCH_SIZE) || 100;
@@ -31,87 +32,94 @@ const USE_NVIDIA = !!process.env.NVIDIA_API_KEY;
 const USE_OPENAI = !!process.env.OPENAI_API_KEY;
 
 /**
- * Get embedding provider client
- * Returns the appropriate client based on available API keys
+ * Generate embeddings using NVIDIA AI API
  */
-async function getClient() {
-  if (USE_NVIDIA) {
-    try {
-      const { NvaiembeddingsClient } = await import('@nvidia/ai-embeddings');
-      return new NvaiembeddingsClient({
-        apiKey: process.env.NVIDIA_API_KEY,
-        baseUrl: process.env.NVIDIA_API_BASE || 'https://integrate.api.nvidia.com/v1'
-      });
-    } catch (e) {
-      console.warn('NVIDIA embeddings client not available, falling back to OpenAI');
+async function embedWithNVIDIA(texts, model) {
+  const baseUrl = process.env.NVIDIA_API_BASE || 'https://integrate.api.nvidia.com/v1';
+  const apiKey = process.env.NVIDIA_API_KEY;
+  
+  const response = await axios.post(
+    `${baseUrl}/embedding`,
+    {
+      model,
+      input: texts,
+      encoding_format: 'float'
+    },
+    {
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json'
+      }
     }
+  );
+  
+  // NVIDIA API returns embeddings directly
+  const embeddings = Array.isArray(response.data.data) 
+    ? response.data.data.map((d, idx) => {
+        if (d.embedding) return d.embedding;
+        if (Array.isArray(d)) return d;
+        throw new Error(`Invalid embedding format at index ${idx}`);
+      })
+    : response.data.embeddings || response.data;
+  
+  if (embeddings.length !== texts.length) {
+    throw new Error(`Embedding count mismatch: expected ${texts.length}, got ${embeddings.length}`);
   }
   
-  if (USE_OPENAI) {
-    try {
-      const { default: OpenAI } = await import('openai');
-      return new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    } catch (e) {
-      throw new Error('OpenAI client initialization failed: ' + e.message);
-    }
-  }
-  
-  throw new Error('No embedding provider configured. Set NVIDIA_API_KEY or OPENAI_API_KEY');
+  return embeddings;
 }
 
 /**
- * Generate embeddings for a batch of texts
- * Supports both NVIDIA and OpenAI embedding APIs
- * @param {string[]} texts - Array of text strings
- * @param {string} model - Model name (default: text-embedding-3-small)
- * @returns {Promise<float[]>} - Array of embeddings
+ * Generate embeddings using OpenAI API
  */
-export async function embedBatch(texts, model = EMBEDDING_MODEL, batchSize = BATCH_SIZE) {
+async function embedWithOpenAI(texts, model, batchSize) {
+  const OpenAI = (await import('openai')).default;
+  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  
   const allEmbeddings = [];
-  const client = await getClient();
   
   for (let i = 0; i < texts.length; i += batchSize) {
     const batch = texts.slice(i, i + batchSize);
     
-    try {
-      // NVIDIA embeddings format
-      if (USE_NVIDIA && client.constructor.name === 'NvaiembeddingsClient') {
-        const response = await client.embed.embedDocuments({
-          input: batch,
-          model: model
-        });
-        
-        const embeddings = response.data || response.embeddings || response;
-        allEmbeddings.push(...embeddings.map((e, idx) => {
-          // Verify ordering
-          if (embeddings.length !== batch.length) {
-            throw new Error('Embedding count mismatch');
-          }
-          return e;
-        }));
-      }
-      // OpenAI embeddings format
-      else if (USE_OPENAI) {
-        const response = await client.embeddings.create({
-          input: batch,
-          model: model
-        });
+    const response = await client.embeddings.create({
+      input: batch,
+      model: model
+    });
 
-        // Verify indices match input order
-        const indexed = response.data.sort((a, b) => a.index - b.index);
-        if (indexed.some((item, idx) => item.index !== idx)) {
-          throw new Error('Embedding indices do not match input order');
-        }
-
-        allEmbeddings.push(...indexed.map(item => item.embedding));
-      }
-    } catch (error) {
-      console.error(`Embedding batch ${i / batchSize + 1} failed:`, error);
-      throw error;
+    // Verify indices match input order
+    const indexed = response.data.sort((a, b) => a.index - b.index);
+    if (indexed.some((item, idx) => item.index !== idx)) {
+      throw new Error('Embedding indices do not match input order');
     }
-  }
 
+    allEmbeddings.push(...indexed.map(item => item.embedding));
+  }
+  
   return allEmbeddings;
+}
+
+/**
+ * Generate embeddings for a batch of texts
+ * Supports both NVIDIA and OpenAI APIs
+ * @param {string[]} texts - Array of text strings
+ * @param {string} model - Model name (default: text-embedding-3-small or NV-Embed-QA-01)
+ * @param {number} batchSize - Batch size for API calls (default: 100)
+ * @returns {Promise<float[]>} - Array of embeddings
+ */
+export async function embedBatch(texts, model = EMBEDDING_MODEL, batchSize = BATCH_SIZE) {
+  if (texts.length === 0) return [];
+  
+  // Use NVIDIA API if configured
+  if (USE_NVIDIA) {
+    return embedWithNVIDIA(texts, model);
+  }
+  
+  // Fall back to OpenAI
+  if (USE_OPENAI) {
+    return embedWithOpenAI(texts, model, batchSize);
+  }
+  
+  throw new Error('No embedding provider configured. Set NVIDIA_API_KEY or OPENAI_API_KEY');
 }
 
 /**
