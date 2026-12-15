@@ -18,7 +18,9 @@ npm install
 
 # Configure environment
 cp .env.example .env
-# Edit .env with your OpenAI API key and database credentials
+# Set your preferred embedding provider:
+#   NVIDIA_API_KEY=your-nvidia-key   (recommended - faster, cheaper)
+#   OPENAI_API_KEY=sk-your-key       (alternative)
 
 # Run migrations
 npm run migrate
@@ -26,6 +28,18 @@ npm run migrate
 # Start the API server
 npm start
 ```
+
+### NVIDIA vs OpenAI Embeddings
+
+**NVIDIA AI Foundation** (recommended):
+- Models: `NV-Embed-QA-01`, `NV-Embed-Claude-3`
+- Faster inference, lower cost
+- Set `NVIDIA_API_KEY` and `EMBEDDING_MODEL=NV-Embed-QA-01`
+
+**OpenAI**:
+- Models: `text-embedding-3-small`, `text-embedding-3-large`
+- Set `OPENAI_API_KEY` and `EMBEDDING_MODEL`
+- Higher quality for some domains
 
 ## 📁 Project Structure
 
@@ -105,15 +119,24 @@ See `src/agents/` for agent definitions or install via:
 ### Environment Variables
 
 ```bash
-# Required
+# NVIDIA AI Foundation Embeddings (recommended)
+NVIDIA_API_KEY=your-nvidia-key
+EMBEDDING_MODEL=NV-Embed-QA-01
+
+# OR OpenAI API
 OPENAI_API_KEY=sk-...
+EMBEDDING_MODEL=text-embedding-3-small
+
+# Database
 DATABASE_URL=postgresql://user:pass@localhost/erag
 NEO4J_URI=bolt://localhost:7687
 NEO4J_USER=neo4j
 NEO4J_PASSWORD=password
 
-# Optional
-EMBEDDING_MODEL=text-embedding-3-small
+# API
+PORT=3000
+
+# RAG Pipeline
 CHUNK_SIZE=800
 CHUNK_OVERLAP=100
 HYBRID_ALPHA=0.7

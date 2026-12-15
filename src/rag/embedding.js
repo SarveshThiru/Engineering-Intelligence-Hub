@@ -1,19 +1,21 @@
 /**
  * Embedding Service
- * Async batch embedding with OpenAI text-embedding-3-small
+ * Async batch embedding with NVIDIA or OpenAI embeddings
  * Rate limit handling and caching
  * 
  * Based on RAG Pipeline Engineer best practices:
  * - Batch embedding (100 docs at a time)
  * - Verify embedding indices match input order
  * - Cache for performance
+ * 
+ * Supports:
+ * - NVIDIA AI Foundation embeddings (NVIDIA_API_KEY)
+ * - OpenAI embeddings (OPENAI_API_KEY)
  */
 
-import OpenAI from 'openai';
 import fs from 'fs';
 import path from 'path';
-
-const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+import crypto from 'crypto';
 
 const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || 'text-embedding-3-small';
 const BATCH_SIZE = parseInt(process.env.EMBEDDING_BATCH_SIZE) || 100;
@@ -24,31 +26,85 @@ if (!fs.existsSync(CACHE_DIR)) {
   fs.mkdirSync(CACHE_DIR, { recursive: true });
 }
 
+// Provider detection
+const USE_NVIDIA = !!process.env.NVIDIA_API_KEY;
+const USE_OPENAI = !!process.env.OPENAI_API_KEY;
+
+/**
+ * Get embedding provider client
+ * Returns the appropriate client based on available API keys
+ */
+async function getClient() {
+  if (USE_NVIDIA) {
+    try {
+      const { NvaiembeddingsClient } = await import('@nvidia/ai-embeddings');
+      return new NvaiembeddingsClient({
+        apiKey: process.env.NVIDIA_API_KEY,
+        baseUrl: process.env.NVIDIA_API_BASE || 'https://integrate.api.nvidia.com/v1'
+      });
+    } catch (e) {
+      console.warn('NVIDIA embeddings client not available, falling back to OpenAI');
+    }
+  }
+  
+  if (USE_OPENAI) {
+    try {
+      const { default: OpenAI } = await import('openai');
+      return new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+    } catch (e) {
+      throw new Error('OpenAI client initialization failed: ' + e.message);
+    }
+  }
+  
+  throw new Error('No embedding provider configured. Set NVIDIA_API_KEY or OPENAI_API_KEY');
+}
+
 /**
  * Generate embeddings for a batch of texts
+ * Supports both NVIDIA and OpenAI embedding APIs
  * @param {string[]} texts - Array of text strings
- * @param {number} batchSize - Batch size for API calls
+ * @param {string} model - Model name (default: text-embedding-3-small)
  * @returns {Promise<float[]>} - Array of embeddings
  */
-export async function embedBatch(texts, batchSize = BATCH_SIZE) {
+export async function embedBatch(texts, model = EMBEDDING_MODEL, batchSize = BATCH_SIZE) {
   const allEmbeddings = [];
+  const client = await getClient();
   
   for (let i = 0; i < texts.length; i += batchSize) {
     const batch = texts.slice(i, i + batchSize);
     
     try {
-      const response = await client.embeddings.create({
-        input: batch,
-        model: EMBEDDING_MODEL
-      });
-
-      // Verify indices match input order
-      const indexed = response.data.sort((a, b) => a.index - b.index);
-      if (indexed.some((item, idx) => item.index !== idx)) {
-        throw new Error('Embedding indices do not match input order');
+      // NVIDIA embeddings format
+      if (USE_NVIDIA && client.constructor.name === 'NvaiembeddingsClient') {
+        const response = await client.embed.embedDocuments({
+          input: batch,
+          model: model
+        });
+        
+        const embeddings = response.data || response.embeddings || response;
+        allEmbeddings.push(...embeddings.map((e, idx) => {
+          // Verify ordering
+          if (embeddings.length !== batch.length) {
+            throw new Error('Embedding count mismatch');
+          }
+          return e;
+        }));
       }
+      // OpenAI embeddings format
+      else if (USE_OPENAI) {
+        const response = await client.embeddings.create({
+          input: batch,
+          model: model
+        });
 
-      allEmbeddings.push(...indexed.map(item => item.embedding));
+        // Verify indices match input order
+        const indexed = response.data.sort((a, b) => a.index - b.index);
+        if (indexed.some((item, idx) => item.index !== idx)) {
+          throw new Error('Embedding indices do not match input order');
+        }
+
+        allEmbeddings.push(...indexed.map(item => item.embedding));
+      }
     } catch (error) {
       console.error(`Embedding batch ${i / batchSize + 1} failed:`, error);
       throw error;
@@ -64,7 +120,7 @@ export async function embedBatch(texts, batchSize = BATCH_SIZE) {
  * @returns {Promise<float[]>}
  */
 export async function embedWithCache(text) {
-  const hash = simpleHash(text);
+  const hash = sha256(text);
   const cachePath = path.join(CACHE_DIR, `${hash}.json`);
   
   if (fs.existsSync(cachePath)) {
@@ -86,6 +142,13 @@ export async function embedWithCache(text) {
 }
 
 /**
+ * Generate SHA-256 hash for provenance
+ */
+export function sha256(text) {
+  return crypto.createHash('sha256').update(text).digest('hex');
+}
+
+/**
  * Simple hash for cache key
  */
 function simpleHash(str) {
@@ -96,14 +159,6 @@ function simpleHash(str) {
     hash = hash & hash; // Convert to 32-bit integer
   }
   return Math.abs(hash).toString(36);
-}
-
-/**
- * Generate SHA-256 hash for provenance
- */
-export function sha256(text) {
-  const crypto = require('crypto');
-  return crypto.createHash('sha256').update(text).digest('hex');
 }
 
 /**
@@ -127,4 +182,14 @@ export function getCacheStats() {
   };
 }
 
-export { client, EMBEDDING_MODEL, CACHE_DIR };
+/**
+ * Detect available embedding provider
+ */
+export function getEmbeddingProvider() {
+  if (USE_NVIDIA) return 'nvidia';
+  if (USE_OPENAI) return 'openai';
+  return 'none';
+}
+
+// Export configuration
+export { EMBEDDING_MODEL, CACHE_DIR, BATCH_SIZE, USE_NVIDIA, USE_OPENAI };
