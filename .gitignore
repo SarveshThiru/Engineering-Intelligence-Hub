@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Database
+*.sqlite
+*.db
+*.sqlite-journal
+
+# Logs
+*.log
+logs/
+
+# Cache
+.cache/
+embeddings/cache/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Production
+dist/
+build/
+
+# Test coverage
+coverage/
+*.lcov
+
+# npm
+.npm/
+package-lock.json

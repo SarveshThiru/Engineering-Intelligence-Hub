@@ -1,0 +1,39 @@
+{
+  "_note": "Entity types and metadata schema for knowledge graph",
+  "entity_types": {
+    "service": { "priority": 10, "description": "Microservices, APIs, or backend services" },
+    "component": { "priority": 9, "description": "Code components, libraries, modules" },
+    "infrastructure": { "priority": 8, "description": "Cloud resources, containers, networking" },
+    "database": { "priority": 8, "description": "Database schemas, tables, queries" },
+    "authentication": { "priority": 9, "description": "Auth providers, tokens, policies" },
+    "deployment": { "priority": 7, "description": "CI/CD pipelines, release processes" },
+    "incident": { "priority": 10, "description": "Incident reports, post-mortems" },
+    "architecture": { "priority": 9, "description": "Architecture decisions, diagrams" },
+    "policy": { "priority": 8, "description": "Security, compliance, operational policies" },
+    "team": { "priority": 6, "description": "Engineering teams, ownership" }
+  },
+  "relationship_types": {
+    "depends_on": { "direction": "outgoing", "description": "Entity A depends on Entity B" },
+    "owns": { "direction": "outgoing", "description": "Team owns component/service" },
+    "calls": { "direction": "outgoing", "description": "Service calls API endpoint" },
+    "stores_in": { "direction": "outgoing", "description": "Service stores data in database" },
+    "auth_for": { "direction": "outgoing", "description": "Auth provider for service" },
+    "related_to": { "direction": "bidirectional", "description": "General relationship" },
+    "contradicts": { "direction": "bidirectional", "description": "Conflicting claims" }
+  },
+  "metadata_schema": {
+    "source": { "type": "string", "description": "Origin document path or URL" },
+    "doc_type": { "type": "string", "enum": ["markdown", "pdf", "code", "incident", "diagram"] },
+    "language": { "type": "string", "description": "Programming language or natural language" },
+    "confidence": { "type": "number", "range": [0, 1] },
+    "created_at": { "type": "datetime" },
+    "updated_at": { "type": "datetime" },
+    "url": { "type": "string", "format": "uri" }
+  },
+  "thresholds": {
+    "min_corroboration": 2,
+    "orphan_warning": 5,
+    "stale_days": 90,
+    "contested_threshold": 0.5
+  }
+}
