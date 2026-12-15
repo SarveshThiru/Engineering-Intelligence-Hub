@@ -4,7 +4,7 @@ A developer-focused RAG system that ingests technical documentation, architectur
 
 ## 🎯 Overview
 
-Built on the [agency-agents](https://github.com/msitarzewski/agency-agents) framework, this system combines:
+This system combines:
 
 - **RAG Pipeline Engineering** - Production-grade retrieval with eval-driven iteration
 - **Knowledge Graph Representation** - Structured entity-relationship networks for reduced hallucination
@@ -20,7 +20,6 @@ npm install
 cp .env.example .env
 # Set your preferred embedding provider:
 #   NVIDIA_API_KEY=your-nvidia-key   (recommended - faster, cheaper)
-#   OPENAI_API_KEY=sk-your-key       (alternative)
 
 # Run migrations
 npm run migrate
@@ -167,9 +166,6 @@ See `src/config/schema.json` for entity types and metadata schema.
 - Ingestion metrics: `/api/v1/analytics/ingestion`
 - Health check: `/api/v1/health`
 
-## 🤝 Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines.
 
 ## 📄 License
 

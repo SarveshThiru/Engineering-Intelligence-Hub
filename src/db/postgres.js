@@ -8,6 +8,7 @@
  * - Async bulk operations
  */
 
+import 'dotenv/config';
 import pg from 'pg';
 import { Pool } from 'pg';
 
@@ -25,21 +26,21 @@ export async function initSchema() {
     // Enable pgvector extension
     await client.query('CREATE EXTENSION IF NOT EXISTS vector');
     
-    // Create document_chunks table
+    // Create document_chunks table (halfvec for >2000 dims)
     await client.query(`
       CREATE TABLE IF NOT EXISTS document_chunks (
         id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         document_id UUID NOT NULL,
         content     TEXT NOT NULL,
-        embedding   VECTOR(1536),
+        embedding   halfvec(2048),
         chunk_index INTEGER NOT NULL,
         metadata    JSONB DEFAULT '{}',
         created_at  TIMESTAMPTZ DEFAULT NOW()
       );
       
-      -- HNSW index for vector similarity
+      -- HNSW index for vector similarity (halfvec)
       CREATE INDEX IF NOT EXISTS idx_document_chunks_embedding 
-      ON document_chunks USING hnsw (embedding vector_cosine_ops)
+      ON document_chunks USING hnsw (embedding halfvec_cosine_ops)
       WITH (m = 16, ef_construction = 128);
       
       -- Metadata index for filtering
@@ -75,27 +76,25 @@ export async function initSchema() {
  */
 export async function ingestChunks(documentId, chunks, metadata = {}) {
   const client = await pool.connect();
-  
+
   try {
     await client.query('BEGIN');
-    
-    // Insert chunks
-    const insertQuery = `
-      INSERT INTO document_chunks 
-        (document_id, content, embedding, chunk_index, metadata)
-      VALUES ($1, $2, $3, $4, $5)
-    `;
-    
+
     for (const [idx, chunk] of chunks.entries()) {
-      await client.query(insertQuery, [
-        documentId,
-        chunk.content,
-        chunk.embedding,
-        idx,
-        { ...metadata, ...chunk.metadata }
-      ]);
+      const content = String(chunk.content || '');
+      const embeddingArray = Array.isArray(chunk.embedding)
+        ? chunk.embedding
+        : JSON.parse(JSON.stringify(chunk.embedding));
+
+      // Convert array to pgvector string format
+      const embeddingStr = '[' + embeddingArray.join(',') + ']';
+
+      await client.query(
+        'INSERT INTO document_chunks (document_id, content, embedding, chunk_index, metadata) VALUES ($1, $2, $3::halfvec, $4, $5)',
+        [documentId, content, embeddingStr, idx, metadata]
+      );
     }
-    
+
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -114,7 +113,7 @@ export async function vectorSearch(embedding, topK = 10, filter = null) {
   try {
     let query = `
       SELECT id, document_id, content, chunk_index, metadata,
-             1 - (embedding <=> $1::vector) AS similarity
+             1 - (embedding <=> $1::halfvec) AS similarity
       FROM document_chunks
     `;
     
@@ -127,7 +126,7 @@ export async function vectorSearch(embedding, topK = 10, filter = null) {
       paramIdx++;
     }
     
-    query += ` ORDER BY embedding <=> $1::vector LIMIT ${topK}`;
+    query += ` ORDER BY embedding <=> $1::halfvec LIMIT ${topK}`;
     
     const result = await client.query(query, params);
     return result.rows;
@@ -137,23 +136,25 @@ export async function vectorSearch(embedding, topK = 10, filter = null) {
 }
 
 /**
- * Hybrid search: Dense + BM25 fusion
+ * Hybrid search: Dense + BM25 fusion (using RRF)
  */
 export async function hybridSearch(query, queryEmbedding, topK = 10, alpha = 0.7, filter = null) {
   const client = await pool.connect();
   
   try {
     const filterClause = filter ? `WHERE metadata @> '${JSON.stringify(filter)}'::jsonb` : '';
-    const candidateK = topK * 2;
+    
+    // Ensure queryEmbedding is a proper array for pgvector
+    const embeddingStr = '[' + queryEmbedding.join(',') + ']';
     
     const queryText = `
       WITH semantic AS (
         SELECT id, document_id, content, chunk_index, metadata,
-               1 - (embedding <=> $1::vector) AS score,
-               row_number() OVER (ORDER BY embedding <=> $1::vector) AS rank
+               1 - (embedding <=> $1::halfvec) AS score,
+               row_number() OVER (ORDER BY embedding <=> $1::halfvec) AS rank
         FROM document_chunks
         ${filterClause}
-        ORDER BY embedding <=> $1::vector
+        ORDER BY embedding <=> $1::halfvec
         LIMIT $3
       ),
       keyword AS (
@@ -166,8 +167,7 @@ export async function hybridSearch(query, queryEmbedding, topK = 10, alpha = 0.7
                ) AS rank
         FROM document_chunks
         WHERE to_tsvector('english', content) @@ plainto_tsquery('english', $2)
-        ${filterClause ? '' : 'AND true'}
-        ${filterClause ? 'WHERE metadata @> $\'{"dummy":true}\'::jsonb OR true' : ''}
+        ${filterClause ? "AND metadata @> '{\"dummy\":true}'::jsonb" : ''}
         LIMIT $3
       ),
       fused AS (
@@ -189,17 +189,8 @@ export async function hybridSearch(query, queryEmbedding, topK = 10, alpha = 0.7
       LIMIT $4
     `;
     
-    // Simplified hybrid search
-    const semanticResult = await client.query(`
-      SELECT id, document_id, content, chunk_index, metadata,
-             1 - (embedding <=> $1::vector) AS score
-      FROM document_chunks
-      ${filterClause}
-      ORDER BY embedding <=> $1::vector
-      LIMIT $3
-    `, [queryEmbedding, null, topK]);
-    
-    return semanticResult.rows;
+    const result = await client.query(queryText, [embeddingStr, query, topK * 2, topK]);
+    return result.rows;
   } finally {
     client.release();
   }

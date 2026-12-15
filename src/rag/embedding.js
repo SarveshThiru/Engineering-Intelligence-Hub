@@ -38,13 +38,21 @@ async function embedWithNVIDIA(texts, model) {
   const baseUrl = process.env.NVIDIA_API_BASE || 'https://integrate.api.nvidia.com/v1';
   const apiKey = process.env.NVIDIA_API_KEY;
   
+  // NVIDIA uses /v1/embeddings (plural) endpoint
+  // Asymmetric models (like nemotron-3.5-embed-8b) require input_type
+  const isAsymmetric = model.includes('nemotron-3.5-embed') || model.includes('nv-embedqa');
+  const requestBody = {
+    model,
+    input: texts,
+    encoding_format: 'float'
+  };
+  if (isAsymmetric) {
+    requestBody.input_type = 'query';  // or 'passage' for document embeddings
+  }
+  
   const response = await axios.post(
-    `${baseUrl}/embedding`,
-    {
-      model,
-      input: texts,
-      encoding_format: 'float'
-    },
+    `${baseUrl}/embeddings`,
+    requestBody,
     {
       headers: {
         'Authorization': `Bearer ${apiKey}`,

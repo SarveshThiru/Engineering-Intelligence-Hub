@@ -62,48 +62,60 @@ function RecursiveCharacterTextSplitter(options = {}) {
 
 RecursiveCharacterTextSplitter.prototype.splitText = function(text) {
   const chunks = [];
-  let current = '';
-  
+  let current = text;
+
   const separators = this.separators;
-  
-  for (let i = 0; i < text.length; i++) {
-    current += text[i];
-    
-    if (current.length >= this.chunkSize) {
-      // Find best split point from separators
-      let splitPoint = -1;
-      let usedSeparator = '';
-      
-      for (const sep of separators) {
-        const idx = current.lastIndexOf(sep);
-        if (idx >= 0 && idx < current.length * 0.8) {  // Prefer earlier splits
-          splitPoint = idx;
-          usedSeparator = sep;
-          break;
-        }
-      }
-      
-      if (splitPoint >= 0) {
-        const chunk = current.substring(0, splitPoint);
-        chunks.push(chunk.trim());
-        // Overlap: start next chunk with last N chars
-        current = current.substring(Math.max(0, splitPoint - this.chunkOverlap)) + 
-                  (splitPoint + usedSeparator.length < current.length 
-                   ? current.substring(splitPoint + usedSeparator.length) 
-                   : '');
-      } else {
-        // No good split point, force break
-        chunks.push(current.substring(0, this.chunkSize));
-        current = current.substring(this.chunkSize - this.chunkOverlap);
+
+  // Ensure overlap doesn't exceed 50% of chunk size (prevents infinite loop)
+  const maxOverlap = Math.floor(this.chunkSize * 0.5);
+  const overlap = Math.min(this.chunkOverlap, maxOverlap);
+
+  while (current.length > this.chunkSize) {
+    if (current.length <= this.chunkSize) {
+      if (current.trim()) chunks.push(current.trim());
+      break;
+    }
+
+    // Find best split point from separators (prefer earlier splits)
+    let splitPoint = -1;
+    let usedSeparator = '';
+
+    for (const sep of separators) {
+      if (sep === '') continue; // Skip empty separator
+      const idx = current.indexOf(sep);
+      if (idx >= 0 && idx >= this.chunkSize * 0.5) {
+        splitPoint = idx;
+        usedSeparator = sep;
+        break;
       }
     }
+
+    if (splitPoint >= 0) {
+      // Split at separator
+      const chunk = current.substring(0, splitPoint).trim();
+      if (chunk) chunks.push(chunk);
+
+      const afterSep = splitPoint + usedSeparator.length;
+      const rest = current.substring(afterSep);
+
+      // Add overlap from the end of this chunk
+      const overlapFromChunk = chunk.length > overlap ? chunk.substring(chunk.length - overlap) : chunk;
+
+      current = overlapFromChunk + rest;
+    } else {
+      // Force break
+      const chunk = current.substring(0, this.chunkSize).trim();
+      if (chunk) chunks.push(chunk);
+
+      current = current.substring(this.chunkSize - overlap);
+    }
   }
-  
+
   // Don't forget remaining text
   if (current.trim()) {
     chunks.push(current.trim());
   }
-  
+
   return chunks;
 };
 
@@ -114,17 +126,19 @@ export function chunkDefault(text, { chunkSize, chunkOverlap }) {
   const splitter = new RecursiveCharacterTextSplitter({
     chunkSize,
     chunkOverlap,
-    separators: ['\n\n', '\n', '. ', '! ', '? ', ' ', '']
+    separators: ['\n\n', '\n', '. ', '! ', '? ', ' ']
   });
 
-  return splitter.splitText(text).map((content, idx) => ({
-    content,
-    metadata: {
-      chunk_index: idx,
-      chunking_strategy: 'default',
-      chunk_size: content.length
-    }
-  }));
+  return splitter.splitText(text)
+    .filter(content => content && content.trim().length > 0)
+    .map((content, idx) => ({
+      content,
+      metadata: {
+        chunk_index: idx,
+        chunking_strategy: 'default',
+        chunk_size: content.length
+      }
+    }));
 }
 
 /**

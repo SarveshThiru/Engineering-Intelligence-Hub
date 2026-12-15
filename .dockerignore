@@ -1,0 +1,62 @@
+# Node.js
+node_modules
+npm-debug.log
+npm-preflight
+npm-not-in-opt
+yarn-debug.log*
+yarn-error.log*
+
+# Production builds
+dist
+build
+
+# Test files
+*.test.js
+*.spec.js
+tests/
+
+# Development files
+.git
+.gitignore
+README.md
+CONTRIBUTING.md
+LICENSE
+.env
+.env.example
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+logs
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Upload directory (mounted volume)
+# uploads/*
+# !uploads/.gitkeep
+
+# Temp files
+tmp/
+temp/
+*.tmp
+
+# Source maps
+*.map
+
+# Coverage
+coverage/
+.nyc_output/
+
+# Environment
+.env.test
+
+# Package files
+package-lock.json

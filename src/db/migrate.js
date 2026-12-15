@@ -3,6 +3,7 @@
  * Creates initial schema for documents, chunks, and vector indexes
  */
 
+import 'dotenv/config';
 import { Pool } from 'pg';
 import { initSchema as initKgSchema } from '../kg/neo4j.js';
 
@@ -38,19 +39,21 @@ async function runMigrations() {
       );
       
       -- Document chunks with embeddings
-      CREATE TABLE IF NOT EXISTS document_chunks (
+      -- 2048 dimensions for nemotron-3.5-embed-1b
+      DROP TABLE IF EXISTS document_chunks CASCADE;
+      CREATE TABLE document_chunks (
         id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
         content     TEXT NOT NULL,
-        embedding   VECTOR(1536),
+        embedding   halfvec(2048),
         chunk_index INTEGER NOT NULL,
         metadata    JSONB DEFAULT '{}',
         created_at  TIMESTAMPTZ DEFAULT NOW()
       );
       
-      -- HNSW index for cosine similarity search
-      CREATE INDEX IF NOT EXISTS idx_document_chunks_embedding 
-      ON document_chunks USING hnsw (embedding vector_cosine_ops)
+      -- HNSW index for cosine similarity search (supports halfvec)
+      CREATE INDEX idx_document_chunks_embedding 
+      ON document_chunks USING hnsw (embedding halfvec_cosine_ops)
       WITH (m = 16, ef_construction = 128);
       
       -- GIN index for metadata filtering
@@ -79,9 +82,13 @@ async function runMigrations() {
     
     console.log('PostgreSQL migrations completed ✓');
     
-    // Initialize Neo4j schema
-    await initKgSchema();
-    console.log('Neo4j schema initialized ✓');
+    // Initialize Neo4j schema (skip if not available)
+    try {
+      await initKgSchema();
+      console.log('Neo4j schema initialized ✓');
+    } catch (neo4jError) {
+      console.warn('Neo4j not available - knowledge graph features disabled. Start Neo4j to enable.');
+    }
     
   } catch (error) {
     await client.query('ROLLBACK');
